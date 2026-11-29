@@ -29,15 +29,17 @@ This starts Vite and runs the Worker proxy locally in the same process via `@clo
 
 If you see "Server is missing TFNSW_API_KEY", `.dev.vars` is missing. If you see "Upstream rejected the API key", the key is wrong or lacks access to the datasets above.
 
-| Command             | Purpose                                            |
-| ------------------- | -------------------------------------------------- |
-| `npm run dev`       | App and proxy with hot reload                      |
-| `npm test`          | Unit tests (Vitest)                                |
-| `npm run typecheck` | Type-check app, worker and config                  |
-| `npm run build`     | Production build (app, Worker, service worker)     |
-| `npm run preview`   | Serve the production build locally with the Worker |
-| `npm run icons`     | Regenerate PWA icons from `public/logo.svg`        |
-| `npm run deploy`    | Build and deploy to Cloudflare                     |
+| Command               | Purpose                                             |
+| --------------------- | --------------------------------------------------- |
+| `npm run dev`         | App and proxy with hot reload                       |
+| `npm test`            | Unit tests (Vitest)                                 |
+| `npm run typecheck`   | Type-check app, worker and config                   |
+| `npm run build`       | Production build (app, Worker, service worker)      |
+| `npm run preview`     | Serve the production build locally with the Worker  |
+| `npm run icons`       | Regenerate PWA icons from `public/logo.svg`         |
+| `npm run cap:sync`    | Build, then copy the web build into native projects |
+| `npm run cap:android` | Open the Android project in Android Studio          |
+| `npm run deploy`      | Build and deploy to Cloudflare                      |
 
 ## Deploy
 
@@ -51,7 +53,19 @@ Open the deployed URL on a phone and use Add to Home Screen (iOS Safari) or Inst
 
 ### Native builds (Capacitor)
 
-A Capacitor app bundles `dist` (no `server.url`) and serves it from `capacitor://localhost` (iOS) or `https://localhost` (Android), so relative `/api/*` calls would miss the Worker.
+The app ID is `com.riotertrov97.nextstop` (`capacitor.config.ts`, Android `applicationId`). It is permanent once published; don't change it.
+
+Workflow (the Android project is in `android/`, needs Android Studio or a JDK and the Android SDK):
+
+```sh
+export VITE_API_BASE=https://nextstop.<account>.workers.dev   # required, see below
+npm run cap:sync      # build, then cap sync
+npm run cap:android   # open in Android Studio, or: cd android && ./gradlew assembleDebug
+```
+
+Run `cap:sync` after every web change. The Android manifest asks for internet and location (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`); "Current location" still uses web geolocation. Build outputs and the copied web assets are git-ignored.
+
+A Capacitor app bundles `dist/client` (the Cloudflare plugin writes the client build there; no `server.url`) and serves it from `capacitor://localhost` (iOS) or `https://localhost` (Android), so relative `/api/*` calls would miss the Worker.
 
 - `VITE_API_BASE` is empty or unset for the web, which keeps calling `/api/*` on its own origin.
 - Native builds set it to the deployed Worker origin at build time, e.g. `VITE_API_BASE=https://nextstop.<account>.workers.dev npm run build`. A trailing slash is fine.

@@ -27,6 +27,10 @@ npm run icons        # regenerate the logo SVGs (scripts/generate-logo.ts, share
 
 Run test, typecheck, lint and build before calling work done. `src/components/LiveMap.tsx` has a pre-existing Prettier warning; leave it unless you are changing that file.
 
+### Native projects (Capacitor)
+
+`android/` is committed (and `ios/` will be); build outputs and the copied web assets are git-ignored. Run `cap sync` after every build (`npm run cap:sync`, with `VITE_API_BASE` set). `webDir` is `dist/client`, not `dist`, because the Cloudflare plugin puts the Worker in `dist/nextstop`. Guard native-only code with `Capacitor.isNativePlatform()`; the web and PWA paths stay as they are. The app ID is permanent once published.
+
 ## TfNSW data: facts that drive the code
 
 ### Rate limits and refresh cadence
