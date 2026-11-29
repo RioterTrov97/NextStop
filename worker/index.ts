@@ -1,4 +1,5 @@
 import type { VehicleInfo, VehicleMode } from '../shared/vehicles'
+import { preflight, withCors } from './cors'
 import { decodeVehiclePositions } from './vehicles'
 
 export interface Env {
@@ -161,20 +162,27 @@ async function handleVehicles(url: URL, request: Request, env: Env, ctx: Executi
   return json({ vehicles: vehicles.filter((v) => wanted.has(v.tripId)) })
 }
 
+async function route(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405)
+  if (!env.TFNSW_API_KEY) return json({ error: 'Server is missing TFNSW_API_KEY' }, 500)
+
+  try {
+    if (url.pathname === '/api/vehicles') return await handleVehicles(url, request, env, ctx)
+    const m = url.pathname.match(/^\/api\/tp\/([a-z_]+)$/)
+    if (m) return await handleTp(m[1], url, request, env, ctx)
+    return json({ error: 'Not found' }, 404)
+  } catch {
+    return json({ error: 'Proxy failure' }, 502)
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request)
-    if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405)
-    if (!env.TFNSW_API_KEY) return json({ error: 'Server is missing TFNSW_API_KEY' }, 500)
-
-    try {
-      if (url.pathname === '/api/vehicles') return await handleVehicles(url, request, env, ctx)
-      const m = url.pathname.match(/^\/api\/tp\/([a-z_]+)$/)
-      if (m) return await handleTp(m[1], url, request, env, ctx)
-      return json({ error: 'Not found' }, 404)
-    } catch {
-      return json({ error: 'Proxy failure' }, 502)
-    }
+    const pre = request.method === 'OPTIONS' ? preflight(request) : undefined
+    if (pre) return pre
+    // CORS goes on after cached() has stored its copy, so the edge cache never holds one origin's headers.
+    return withCors(request, await route(request, env, ctx, url))
   },
 } satisfies ExportedHandler<Env>

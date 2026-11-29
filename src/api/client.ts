@@ -14,11 +14,16 @@ export const requestFresh = () => {
   freshUntil = Date.now() + 3000
 }
 
+/** Where an API path lives: same origin on the web (`VITE_API_BASE` empty), the Worker's origin in native builds. */
+export function apiUrl(base: string | undefined, path: string, qs: URLSearchParams | string): string {
+  return `${(base ?? '').replace(/\/+$/, '')}/api/${path}?${qs}`
+}
+
 async function get<T>(path: string, params: Record<string, string | undefined>, signal?: AbortSignal): Promise<T> {
   const qs = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v !== undefined) qs.set(k, v)
   if (Date.now() < freshUntil) qs.set('fresh', '1')
-  const res = await fetch(`/api/${path}?${qs}`, { signal })
+  const res = await fetch(apiUrl(import.meta.env.VITE_API_BASE, path, qs), { signal })
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(body.error ?? `Request failed (${res.status})`)
