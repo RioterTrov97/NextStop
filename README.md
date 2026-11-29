@@ -63,13 +63,32 @@ npm run cap:sync      # build, then cap sync
 npm run cap:android   # open in Android Studio, or: cd android && ./gradlew assembleDebug
 ```
 
-Run `cap:sync` after every web change. The Android manifest asks for internet and location (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`); "Current location" still uses web geolocation. Build outputs and the copied web assets are git-ignored.
+Run `cap:sync` after every web change. Release APKs are built by GitHub Actions (see below). The Android manifest asks for internet and location (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`); "Current location" still uses web geolocation. Build outputs and the copied web assets are git-ignored.
 
 A Capacitor app bundles `dist/client` (the Cloudflare plugin writes the client build there; no `server.url`) and serves it from `capacitor://localhost` (iOS) or `https://localhost` (Android), so relative `/api/*` calls would miss the Worker.
 
 - `VITE_API_BASE` is empty or unset for the web, which keeps calling `/api/*` on its own origin.
 - Native builds set it to the deployed Worker origin at build time, e.g. `VITE_API_BASE=https://nextstop.<account>.workers.dev npm run build`. A trailing slash is fine.
 - The Worker answers CORS for `/api/*` only from `capacitor://localhost`, `https://localhost` and `http://localhost` (exact matches, listed in `worker/cors.ts`), never `*`.
+
+#### Android release APK (GitHub Actions)
+
+`.github/workflows/android-release.yml` builds the APK when a GitHub release is published, or by hand from the Actions tab (Run workflow). The APK goes into the run's artifacts (`NextStop-android`) and, for releases, onto the release itself. It runs on JDK 21, which Capacitor 8's generated Gradle config needs.
+
+Settings (Settings, Secrets and variables, Actions):
+
+| Name                        | Kind                            | Purpose                                                                                                             |
+| --------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `VITE_API_BASE`             | Repository variable (or secret) | Required. The production Worker origin; the run fails without it                                                    |
+| `MAPTILER_KEY`              | Secret                          | Map tiles (the same secret the Cloudflare deploy uses)                                                              |
+| `ANDROID_KEYSTORE_BASE64`   | Secret                          | The release keystore, base64-encoded: `base64 -w0 release.keystore` (Linux) or `base64 -i release.keystore` (macOS) |
+| `ANDROID_KEYSTORE_PASSWORD` | Secret                          | Keystore password                                                                                                   |
+| `ANDROID_KEY_ALIAS`         | Secret                          | Key alias                                                                                                           |
+| `ANDROID_KEY_PASSWORD`      | Secret                          | Key password                                                                                                        |
+
+Without all four signing secrets the APK is signed with a debug key and named `*-debug-signed.apk`. It installs for testing, but a release-signed build can't update it in place (Android rejects the signature change, so users must uninstall, which erases the app's data).
+
+Local release builds read the same names as environment variables, with `ANDROID_KEYSTORE_PATH` pointing to the keystore file instead of the base64 secret, or as Gradle properties in `~/.gradle/gradle.properties`. Never commit a keystore (`*.jks`, `*.keystore` and `*.p12` are git-ignored). Keep a backup of the release key: if it is lost, the published app can't be updated.
 
 ## PWA
 
