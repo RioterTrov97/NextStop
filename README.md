@@ -6,7 +6,7 @@ Stack: React 19, TypeScript, Chakra UI v3, TanStack Query, React Router, Vite, v
 
 ## Why a proxy
 
-The Transport for NSW (TfNSW) API does not allow browser requests (no CORS) and the API key must stay secret. The Worker in `worker/` adds the key, caches responses and decodes the GTFS-realtime vehicle feeds into JSON. The browser only calls `/api/*` on its own origin.
+The Transport for NSW (TfNSW) API does not allow browser requests (no CORS) and the API key must stay secret. The Worker in `worker/` adds the key, caches responses and decodes the GTFS-realtime vehicle feeds into JSON. The browser only calls `/api/*` on its own origin; native (Capacitor) builds call the deployed Worker cross-origin.
 
 ## Setup
 
@@ -48,6 +48,14 @@ npm run deploy
 ```
 
 Open the deployed URL on a phone and use Add to Home Screen (iOS Safari) or Install (Chrome on Android).
+
+### Native builds (Capacitor)
+
+A Capacitor app bundles `dist` (no `server.url`) and serves it from `capacitor://localhost` (iOS) or `https://localhost` (Android), so relative `/api/*` calls would miss the Worker.
+
+- `VITE_API_BASE` is empty or unset for the web, which keeps calling `/api/*` on its own origin.
+- Native builds set it to the deployed Worker origin at build time, e.g. `VITE_API_BASE=https://nextstop.<account>.workers.dev npm run build`. A trailing slash is fine.
+- The Worker answers CORS for `/api/*` only from `capacitor://localhost`, `https://localhost` and `http://localhost` (exact matches, listed in `worker/cors.ts`), never `*`.
 
 ## PWA
 
