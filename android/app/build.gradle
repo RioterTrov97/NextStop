@@ -1,5 +1,17 @@
 apply plugin: 'com.android.application'
 
+// Release signing needs all four values, from the environment or Gradle properties (-P or ~/.gradle/gradle.properties),
+// never from a committed file. Without them the release APK is signed with the debug key, so CI still produces an installable APK.
+def signingSetting = { String name ->
+    def value = System.getenv(name) ?: project.findProperty(name)
+    value ? value.toString() : null
+}
+def releaseStorePath = signingSetting('ANDROID_KEYSTORE_PATH')
+def releaseStorePassword = signingSetting('ANDROID_KEYSTORE_PASSWORD')
+def releaseKeyAlias = signingSetting('ANDROID_KEY_ALIAS')
+def releaseKeyPassword = signingSetting('ANDROID_KEY_PASSWORD')
+def hasReleaseSigning = [releaseStorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword].every { it }
+
 android {
     namespace = "com.riotertrov97.nextstop"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -16,8 +28,19 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
