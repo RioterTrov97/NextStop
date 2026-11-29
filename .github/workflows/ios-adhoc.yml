@@ -1,0 +1,226 @@
+# Builds the Capacitor iOS app into a signed ad hoc IPA when a GitHub release is published, or by hand from the
+# Actions tab. The IPA is sent to Firebase App Distribution and kept as the workflow artifact NextStop-ios.
+# There is no TestFlight upload.
+#
+# Settings (Settings > Secrets and variables > Actions):
+#   VITE_API_BASE                    repository variable (or secret), required: the production Worker origin,
+#                                    e.g. https://nextstop.<account>.workers.dev
+#   MAPTILER_KEY                     secret, optional: map tiles (the same secret deploy.yml uses)
+#   IOS_CERTIFICATE_BASE64           secret: the Apple Distribution certificate and key as .p12, base64-encoded
+#                                    (base64 -i dist.p12 | pbcopy)
+#   IOS_CERTIFICATE_PASSWORD         secret: the .p12 export password
+#   IOS_PROVISIONING_PROFILE_BASE64  secret: an ad hoc profile for com.riotertrov97.nextstop listing the testers'
+#                                    device UDIDs, base64-encoded (base64 -i NextStop_AdHoc.mobileprovision | pbcopy)
+#   IOS_TEAM_ID                      secret: the 10-character Apple Developer team ID
+#   KEYCHAIN_PASSWORD                secret: any random string, locks the temporary keychain on the runner
+#   FIREBASE_APP_ID_IOS              secret: the Firebase iOS app ID (1:…:ios:…)
+#   FIREBASE_SERVICE_ACCOUNT         secret: a service account JSON key with the Firebase App Distribution Admin role
+#   FIREBASE_TESTER_GROUPS           secret: comma-separated tester group aliases, e.g. testers,family
+# An ad hoc IPA must be signed, so the run fails when any IOS_* or FIREBASE_* secret or KEYCHAIN_PASSWORD is missing.
+
+name: iOS ad hoc build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-adhoc-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Capacitor 8 needs a recent Xcode; the version is printed so a failing build shows which one ran.
+      - run: xcodebuild -version
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npx vitest run
+
+      # An empty VITE_API_BASE would make the app call relative /api URLs, which miss the Worker in a native build.
+      - name: Check VITE_API_BASE
+        env:
+          VITE_API_BASE: ${{ vars.VITE_API_BASE || secrets.VITE_API_BASE }}
+        run: |
+          if [ -z "$VITE_API_BASE" ]; then
+            echo "::error::Set the VITE_API_BASE repository variable (or secret) to the production Worker origin."
+            exit 1
+          fi
+
+      - run: npm run build
+        env:
+          VITE_API_BASE: ${{ vars.VITE_API_BASE || secrets.VITE_API_BASE }}
+          VITE_MAPTILER_KEY: ${{ secrets.MAPTILER_KEY }}
+
+      - run: npx cap sync ios
+
+      - name: Check signing secrets
+        env:
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          FIREBASE_APP_ID_IOS: ${{ secrets.FIREBASE_APP_ID_IOS }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_TESTER_GROUPS: ${{ secrets.FIREBASE_TESTER_GROUPS }}
+        run: |
+          missing=0
+          for name in IOS_CERTIFICATE_BASE64 IOS_CERTIFICATE_PASSWORD IOS_PROVISIONING_PROFILE_BASE64 IOS_TEAM_ID \
+            KEYCHAIN_PASSWORD FIREBASE_APP_ID_IOS FIREBASE_SERVICE_ACCOUNT FIREBASE_TESTER_GROUPS; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Set the $name secret"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      # Decoded outside the checkout so they can never be committed or uploaded with the build.
+      - name: Install certificate and profile
+        env:
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          CERT="$RUNNER_TEMP/dist.p12"
+          PROFILE="$RUNNER_TEMP/adhoc.mobileprovision"
+          KEYCHAIN="$RUNNER_TEMP/app-signing.keychain-db"
+          printf '%s' "$IOS_CERTIFICATE_BASE64" | base64 --decode > "$CERT"
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$PROFILE"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERT" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          # shellcheck disable=SC2046 # the existing keychains are split into separate arguments on purpose
+          security list-keychain -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+
+          security cms -D -i "$PROFILE" > "$RUNNER_TEMP/profile.plist"
+          uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")
+          # Xcode 16 reads profiles from the new folder, older versions from the old one.
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$dir"
+            cp "$PROFILE" "$dir/$uuid.mobileprovision"
+          done
+          {
+            echo "PROFILE_UUID=$uuid"
+            echo "KEYCHAIN_PATH=$KEYCHAIN"
+          } >> "$GITHUB_ENV"
+
+      - name: Archive
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          TAG: ${{ github.event.release.tag_name }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          version_args=()
+          if [ -n "$TAG" ]; then
+            version_args=("MARKETING_VERSION=${TAG#v}")
+          fi
+          xcodebuild archive \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_UUID" \
+            OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN_PATH" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            "${version_args[@]}"
+
+      - name: Export IPA
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          OPTIONS="$RUNNER_TEMP/ExportOptions.plist"
+          cp ios/ExportOptions.plist "$OPTIONS"
+          /usr/libexec/PlistBuddy -c "Add :teamID string $IOS_TEAM_ID" "$OPTIONS"
+          /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:com.riotertrov97.nextstop string $PROFILE_UUID" "$OPTIONS"
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist "$OPTIONS" \
+            -exportPath "$RUNNER_TEMP/export"
+
+      - name: Name IPA
+        id: ipa
+        env:
+          VERSION: ${{ github.event.release.tag_name || github.sha }}
+        run: |
+          path="$RUNNER_TEMP/NextStop-$VERSION-adhoc.ipa"
+          cp "$RUNNER_TEMP/export/App.ipa" "$path"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Check bundle id
+        env:
+          IPA: ${{ steps.ipa.outputs.path }}
+        run: |
+          unzip -q -o "$IPA" 'Payload/App.app/Info.plist' -d "$RUNNER_TEMP/ipa-check"
+          id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNER_TEMP/ipa-check/Payload/App.app/Info.plist")
+          echo "CFBundleIdentifier: $id"
+          if [ "$id" != com.riotertrov97.nextstop ]; then
+            echo "::error::Expected bundle id com.riotertrov97.nextstop, got $id"
+            exit 1
+          fi
+
+      # Uploaded before Firebase so the IPA is kept even if the distribution fails.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NextStop-ios
+          path: ${{ steps.ipa.outputs.path }}
+          if-no-files-found: error
+
+      # The Firebase CLI rather than wzieba/Firebase-Distribution-Github-Action: that is a Docker action, and
+      # Docker actions don't run on macOS runners.
+      - name: Upload to Firebase App Distribution
+        env:
+          IPA: ${{ steps.ipa.outputs.path }}
+          FIREBASE_APP_ID_IOS: ${{ secrets.FIREBASE_APP_ID_IOS }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_TESTER_GROUPS: ${{ secrets.FIREBASE_TESTER_GROUPS }}
+          RELEASE_NAME: ${{ github.event.release.name }}
+          TAG: ${{ github.event.release.tag_name }}
+          SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          (umask 077 && printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-sa.json")
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-sa.json"
+          if [ -n "$TAG" ]; then
+            notes="${RELEASE_NAME:-$TAG} ($TAG)"
+          else
+            notes="Manual build $SHA from $REF_NAME"
+          fi
+          npx --yes firebase-tools@14 appdistribution:distribute "$IPA" \
+            --app "$FIREBASE_APP_ID_IOS" \
+            --groups "$FIREBASE_TESTER_GROUPS" \
+            --release-notes "$notes"
+
+      # Fixed paths rather than step outputs, so this works whichever step failed.
+      - name: Remove signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+          if [ -n "${PROFILE_UUID:-}" ]; then
+            rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision" \
+              "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          fi
+          rm -f "$RUNNER_TEMP/dist.p12" "$RUNNER_TEMP/adhoc.mobileprovision" "$RUNNER_TEMP/profile.plist" \
+            "$RUNNER_TEMP/firebase-sa.json" "$RUNNER_TEMP/ExportOptions.plist"
