@@ -39,6 +39,7 @@ If you see "Server is missing TFNSW_API_KEY", `.dev.vars` is missing. If you see
 | `npm run icons`       | Regenerate PWA icons from `public/logo.svg`         |
 | `npm run cap:sync`    | Build, then copy the web build into native projects |
 | `npm run cap:android` | Open the Android project in Android Studio          |
+| `npm run cap:ios`     | Open the iOS project in Xcode                       |
 | `npm run deploy`      | Build and deploy to Cloudflare                      |
 
 ## Deploy
@@ -89,6 +90,29 @@ Settings (Settings, Secrets and variables, Actions):
 Without all four signing secrets the APK is signed with a debug key and named `*-debug-signed.apk`. It installs for testing, but a release-signed build can't update it in place (Android rejects the signature change, so users must uninstall, which erases the app's data).
 
 Local release builds read the same names as environment variables, with `ANDROID_KEYSTORE_PATH` pointing to the keystore file instead of the base64 secret, or as Gradle properties in `~/.gradle/gradle.properties`. Never commit a keystore (`*.jks`, `*.keystore` and `*.p12` are git-ignored). Keep a backup of the release key: if it is lost, the published app can't be updated.
+
+#### iOS ad hoc build (GitHub Actions)
+
+`.github/workflows/ios-adhoc.yml` builds a signed ad hoc IPA when a GitHub release is published, or by hand from the Actions tab (Run workflow). It runs on a macOS runner and builds the committed Swift Package Manager project (`ios/App/App.xcodeproj`, scheme `App`; no CocoaPods). The IPA goes into the run's artifacts (`NextStop-ios`) and to the Firebase App Distribution tester groups in `FIREBASE_TESTER_GROUPS`. There is no TestFlight upload.
+
+Settings (Settings, Secrets and variables, Actions); every one except `MAPTILER_KEY` is required:
+
+| Name                              | Kind                            | Purpose                                                                                                        |
+| --------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `VITE_API_BASE`                   | Repository variable (or secret) | The production Worker origin                                                                                   |
+| `MAPTILER_KEY`                    | Secret                          | Optional. Map tiles (the same secret the Cloudflare deploy uses)                                               |
+| `IOS_CERTIFICATE_BASE64`          | Secret                          | The Apple Distribution certificate with its key, exported as `.p12` and base64-encoded: `base64 -i dist.p12`   |
+| `IOS_CERTIFICATE_PASSWORD`        | Secret                          | The `.p12` export password                                                                                     |
+| `IOS_PROVISIONING_PROFILE_BASE64` | Secret                          | The ad hoc profile for `com.riotertrov97.nextstop`, base64-encoded: `base64 -i NextStop_AdHoc.mobileprovision` |
+| `IOS_TEAM_ID`                     | Secret                          | The 10-character Apple Developer team ID                                                                       |
+| `KEYCHAIN_PASSWORD`               | Secret                          | Any random string; locks the temporary keychain on the runner                                                  |
+| `FIREBASE_APP_ID_IOS`             | Secret                          | The Firebase iOS app ID (`1:…:ios:…`, Project settings in the Firebase console)                                |
+| `FIREBASE_SERVICE_ACCOUNT`        | Secret                          | A service account JSON key with the Firebase App Distribution Admin role                                       |
+| `FIREBASE_TESTER_GROUPS`          | Secret                          | Comma-separated tester group aliases, e.g. `testers,family`                                                    |
+
+- The ad hoc profile must list each tester's device UDID. A new device needs a new profile and an updated `IOS_PROVISIONING_PROFILE_BASE64`.
+- `ios/ExportOptions.plist` holds no secrets: the workflow adds the team ID and the profile to a copy on the runner.
+- The certificate and profile are installed into a temporary keychain and removed at the end of every run, even a failed one. Never commit `.p12` or `.mobileprovision` files.
 
 ## PWA
 
