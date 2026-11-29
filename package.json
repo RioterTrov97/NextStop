@@ -18,6 +18,7 @@
     "fares": "node scripts/generate-fares.ts",
     "cap:sync": "npm run build && cap sync",
     "cap:android": "cap open android",
+    "cap:ios": "cap open ios",
     "deploy": "npm run build && wrangler deploy"
   },
   "keywords": [],
