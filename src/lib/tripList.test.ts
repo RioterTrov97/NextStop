@@ -21,7 +21,7 @@ describe('transfers', () => {
       ride('T1-a', 'SVH', 'TH', '08:18', '08:57', { arrEst: '09:00', footSec: 120 }),
       ride('T4-a', 'TH', 'BJ', '09:06', '09:15'),
     )
-    expect(transfers(late)).toEqual([{ at: 'TH', gapSec: 360, walkSec: 120, index: 1 }])
+    expect(transfers(late)).toEqual([{ at: 'TH', gapSec: 360, plannedGapSec: 540, delayed: true, walkSec: 120, index: 1 }])
     expect(transferFits(late, 6)).toBe(true)
     expect(transferFits(late, 7)).toBe(false)
   })

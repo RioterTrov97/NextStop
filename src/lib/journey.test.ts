@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Journey, StopPoint } from '../api/types'
-import { journeyComparator, platformAt, shortestTransferSec, transferFits } from './journey'
+import { journeyComparator, platformAt, shortestTransferSec, transferFits, transfers } from './journey'
 
 const trip = (dep: string, arr: string, legs = 1, stops = 5): Journey => ({
   legs: Array.from({ length: legs }, (_, i) => ({
@@ -79,6 +79,29 @@ describe('transfers', () => {
     expect(shortestTransferSec(j)).toBe(120)
     expect(transferFits(j, 2)).toBe(true)
     expect(transferFits(j, 3)).toBe(false)
+  })
+
+  it('marks a change delayed only when the live gap is below the planned gap', () => {
+    const legs = (arrEst?: string, depEst?: string): Journey => ({
+      legs: [
+        { ...ride('2026-01-01T00:00:00Z', '2026-01-01T00:10:00Z'), destination: { arrivalTimePlanned: '2026-01-01T00:10:00Z', arrivalTimeEstimated: arrEst } },
+        { ...ride('2026-01-01T00:15:00Z', '2026-01-01T00:20:00Z'), origin: { departureTimePlanned: '2026-01-01T00:15:00Z', departureTimeEstimated: depEst } },
+      ],
+    })
+    expect(transfers(legs())[0]).toMatchObject({ gapSec: 300, plannedGapSec: 300, delayed: false })
+    expect(transfers(legs('2026-01-01T00:12:00Z'))[0]).toMatchObject({ gapSec: 180, plannedGapSec: 300, delayed: true })
+    expect(transfers(legs(undefined, '2026-01-01T00:14:00Z'))[0]).toMatchObject({ gapSec: 240, plannedGapSec: 300, delayed: true })
+    expect(transfers(legs('2026-01-01T00:08:00Z'))[0]).toMatchObject({ gapSec: 420, delayed: false })
+  })
+
+  it('counts a change without planned times as not delayed', () => {
+    const j: Journey = {
+      legs: [
+        { ...ride('2026-01-01T00:00:00Z', '2026-01-01T00:10:00Z'), destination: { arrivalTimeEstimated: '2026-01-01T00:12:00Z' } },
+        ride('2026-01-01T00:15:00Z', '2026-01-01T00:20:00Z'),
+      ],
+    }
+    expect(transfers(j)[0]).toMatchObject({ gapSec: 180, plannedGapSec: 180, delayed: false })
   })
 
   it('always fits without a change', () => {
