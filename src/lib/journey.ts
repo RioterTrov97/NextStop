@@ -143,12 +143,18 @@ export function walksAtPace(j: Journey, to: WalkPace, from: WalkPace = 'fast'): 
 }
 
 export const MIN_SPARE_SEC = 60
+/** A delayed change only counts as likely missed when the live gap is this short or shorter. */
+export const MISSED_GAP_MAX_SEC = 120
 
 export interface Transfer {
   /** Station where the change happens. */
   at: string
   /** From the arriving ride's arrival to the next ride's departure, using live times when known. */
   gapSec: number
+  /** The same gap on planned times; the live gap when a planned time is missing. */
+  plannedGapSec: number
+  /** Delays have shortened the gap. */
+  delayed: boolean
   /** Walking the planner expects in between: the in-station footpath plus any street walk legs. */
   walkSec: number
   /** Index of the ride being changed to. */
@@ -176,7 +182,18 @@ export function transfers(j: Journey): Transfer[] {
       const arr = Date.parse(prev.destination.arrivalTimeEstimated ?? prev.destination.arrivalTimePlanned ?? '')
       const dep = Date.parse(l.origin.departureTimeEstimated ?? l.origin.departureTimePlanned ?? '')
       if (Number.isFinite(arr) && Number.isFinite(dep)) {
-        out.push({ at: stationName(prev.destination), gapSec: (dep - arr) / 1000, walkSec: walked + footPathSec(prev), index })
+        const gapSec = (dep - arr) / 1000
+        const plannedArr = Date.parse(prev.destination.arrivalTimePlanned ?? '')
+        const plannedDep = Date.parse(l.origin.departureTimePlanned ?? '')
+        const plannedGapSec = Number.isFinite(plannedArr) && Number.isFinite(plannedDep) ? (plannedDep - plannedArr) / 1000 : gapSec
+        out.push({
+          at: stationName(prev.destination),
+          gapSec,
+          plannedGapSec,
+          delayed: gapSec < plannedGapSec,
+          walkSec: walked + footPathSec(prev),
+          index,
+        })
       }
     }
     prev = l

@@ -81,6 +81,27 @@ describe('brokenReason', () => {
     expect(brokenReason(planned, 1)).toBeUndefined()
   })
 
+  it('stays quiet for a tight change that is on time', () => {
+    const tight = journey(t1, { ...ride('T4-a', 'TH', 'BJ', '08:58', '09:15'), footPathInfo: [{ position: 'AFTER', duration: 300 }] })
+    expect(brokenReason(tight, 1)).toBeUndefined()
+  })
+
+  it('stays quiet for a delayed change that still has over 2 minutes', () => {
+    const late = journey(
+      { ...ride('T1-a', 'SVH', 'TH', '08:18', '08:57', { arrEst: '09:00' }), footPathInfo: [{ position: 'AFTER', duration: 600 }] },
+      t4,
+    )
+    expect(brokenReason(late, 1)).toBeUndefined()
+  })
+
+  it('flags a delayed change of 2 minutes or less that is shorter than the walk', () => {
+    const late = journey(
+      { ...ride('T1-a', 'SVH', 'TH', '08:18', '08:57', { arrEst: '09:04' }), footPathInfo: [{ position: 'AFTER', duration: 300 }] },
+      t4,
+    )
+    expect(brokenReason(late, 1)).toBe('missed')
+  })
+
   it('flags a cancelled ride still ahead', () => {
     expect(brokenReason(journey(t1, ride('T4-a', 'TH', 'BJ', '09:06', '09:15', { cancelled: true })), 1)).toBe('cancelled')
   })

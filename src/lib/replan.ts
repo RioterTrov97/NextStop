@@ -1,7 +1,7 @@
 import type { Journey, Leg, StopPoint } from '../api/types'
 import type { CurrentTrip, TripAnchor } from '../store/currentTrip'
 import { isFromDepartureBoard } from './departure'
-import { isTransit, stationName, summarize, transferFits, transfers } from './journey'
+import { isTransit, MISSED_GAP_MAX_SEC, stationName, summarize, transferFits, transfers } from './journey'
 import { endRideAt, rideNow, stationIdOf, stopAhead, tripIdOf } from './ride'
 
 /** A replan has to beat the current arrival by this much to be worth a change of plan. */
@@ -165,8 +165,8 @@ export interface Replan {
 /** Why the remaining plan can't be trusted, if it can't: a cancelled ride, or a change that live times no longer allow. */
 export function brokenReason(journey: Journey, keep: number): 'cancelled' | 'missed' | undefined {
   if (journey.legs.some((l, i) => i >= keep && isTransit(l) && isCancelled(l))) return 'cancelled'
-  // Missed when, on live times, the walk to the next platform takes longer than the gap.
-  if (transfers(journey).some((t) => t.index >= keep && t.gapSec < t.walkSec)) return 'missed'
+  // Missed when delays have cut the gap to a couple of minutes and the walk to the next platform takes longer.
+  if (transfers(journey).some((t) => t.index >= keep && t.delayed && t.gapSec <= MISSED_GAP_MAX_SEC && t.gapSec < t.walkSec)) return 'missed'
 }
 
 const routeKey = (legs: Leg[]) => legs.filter(isTransit).map(legKey).join('|')
