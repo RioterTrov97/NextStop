@@ -36,10 +36,24 @@ describe('useNearbyOrigin', () => {
   it('finds the nearest train or metro station with a quick fix, loading until it answers', async () => {
     const { result } = renderHook(() => useNearbyOrigin([], true))
     expect(result.current.loading).toBe(true)
-    await waitFor(() => expect(result.current).toEqual({ loading: false, origin: { place: CENTRAL, metres: 450 } }))
+    await waitFor(() => expect(result.current.origin).toEqual({ place: CENTRAL, metres: 450 }))
+    expect(result.current.loading).toBe(false)
     expect(locate).toHaveBeenCalledWith({ quick: true })
     expect(nearest).toHaveBeenCalledWith(AT.lat, AT.lon, [1, 2], 5)
-    expect(nearby).not.toHaveBeenCalled()
+  })
+
+  it('keeps the position, the places around it and the station for quick selects, from one location request', async () => {
+    const { result } = renderHook(() => useNearbyOrigin([], true))
+    await waitFor(() => expect(result.current.around).toEqual({ at: AT, places: [HAYMARKET_LR], station: { place: CENTRAL, metres: 450 } }))
+    expect(locate).toHaveBeenCalledTimes(1)
+    expect(nearby).toHaveBeenCalledTimes(1)
+  })
+
+  it('still fills the origin when the places around cannot be found', async () => {
+    nearby.mockRejectedValue(new Error('offline'))
+    const { result } = renderHook(() => useNearbyOrigin([], true))
+    await waitFor(() => expect(result.current.origin?.place).toEqual(CENTRAL))
+    expect(result.current.around).toBeUndefined()
   })
 
   it('looks only for the enabled one of train and metro', async () => {
@@ -59,14 +73,16 @@ describe('useNearbyOrigin', () => {
   it('leaves a light-rail stop more than 5 km away out', async () => {
     locate.mockResolvedValue({ lat: -33.6, lon: 151.0 })
     const { result } = renderHook(() => useNearbyOrigin(['lightrail'], true))
-    await waitFor(() => expect(nearby).toHaveBeenCalled())
-    await waitFor(() => expect(result.current).toEqual({ loading: false }))
+    await waitFor(() => expect(result.current.around).toBeDefined())
+    expect(result.current.origin).toBeUndefined()
   })
 
-  it('does not look at all when none of train, metro and light rail is enabled', () => {
+  it('fills nothing but still finds the places around when none of train, metro and light rail is enabled', async () => {
     const { result } = renderHook(() => useNearbyOrigin(['bus', 'ferry'], true))
-    expect(result.current).toEqual({ loading: false })
-    expect(locate).not.toHaveBeenCalled()
+    expect(result.current.loading).toBe(false)
+    await waitFor(() => expect(result.current.around).toEqual({ at: AT, places: [HAYMARKET_LR], station: undefined }))
+    expect(result.current.origin).toBeUndefined()
+    expect(nearest).not.toHaveBeenCalled()
   })
 
   it('does not look when the origin is already set on opening', () => {
@@ -81,10 +97,11 @@ describe('useNearbyOrigin', () => {
     await waitFor(() => expect(result.current).toEqual({ loading: false }))
   })
 
-  it('gives nothing when no station is within 5 km', async () => {
+  it('gives no origin when no station is within 5 km', async () => {
     nearest.mockReturnValue(undefined)
     const { result } = renderHook(() => useNearbyOrigin([], true))
-    await waitFor(() => expect(result.current).toEqual({ loading: false }))
+    await waitFor(() => expect(result.current.around).toBeDefined())
+    expect(result.current.origin).toBeUndefined()
   })
 
   it('drops a late answer once the user has set the origin, and never fills again', async () => {
@@ -94,9 +111,10 @@ describe('useNearbyOrigin', () => {
     rerender({ enabled: false })
     expect(result.current).toEqual({ loading: false })
     answer(AT)
-    await waitFor(() => expect(nearest).toHaveBeenCalled())
+    await waitFor(() => expect(result.current.around).toBeDefined())
     rerender({ enabled: true })
-    expect(result.current).toEqual({ loading: false })
+    expect(result.current.loading).toBe(false)
+    expect(result.current.origin).toBeUndefined()
     expect(locate).toHaveBeenCalledTimes(1)
   })
 })
