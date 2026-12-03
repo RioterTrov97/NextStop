@@ -8,6 +8,19 @@ export interface Place {
   /** Stop finder relevance, higher is better. */
   matchQuality?: number
   coord?: [number, number]
+  /** Stop finder: classes served by a stop, where `modes` is missing. */
+  productClasses?: number[]
+  /** Stop finder, metres from the position looked up. */
+  distance?: number
+  /** Stop finder coord lookups: the stops near the address. */
+  assignedStops?: Place[]
+}
+
+/** The nearest of each kind to a position, from one reverse stop finder lookup. */
+export interface NearbyResult {
+  lightRail?: Place
+  bus?: Place
+  address?: Place
 }
 
 export interface Product {

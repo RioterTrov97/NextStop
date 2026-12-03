@@ -1,5 +1,6 @@
 import type { VehicleInfo, VehicleMode } from '../../shared/vehicles'
 import { isAddressId, loadNetwork, searchPlan } from '../lib/hubs'
+import { flattenNearby } from '../lib/nearby'
 import { isPlannable, rankPlaces } from '../lib/places'
 import { resolvePlaceId } from '../store/places'
 import type { HubOption } from '../lib/network'
@@ -40,21 +41,6 @@ export async function searchStops(query: string, signal?: AbortSignal): Promise<
   return rankPlaces(data.locations ?? [])
 }
 
-/**
- * The street address at a position, for "Current location": the planner takes its id like any other place, and a
- * saved trip or history entry then names a real address instead of a position that means nothing later.
- * Positions are rounded to about a metre.
- */
-export async function addressAt(lat: number, lon: number, signal?: AbortSignal): Promise<Place | undefined> {
-  const at = (n: number) => n.toFixed(5)
-  const data = await get<{ locations?: Place[] }>(
-    'tp/stop_finder',
-    { type_sf: 'coord', name_sf: `${at(lon)}:${at(lat)}:EPSG:4326`, TfNSWSF: 'true' },
-    signal,
-  )
-  return data.locations?.find(isPlannable)
-}
-
 export interface TripQuery {
   from: string
   to: string
@@ -92,6 +78,51 @@ async function tripSlot(signal?: AbortSignal) {
   const at = Math.max(now, nextSlot)
   nextSlot = at + REQUEST_SPACING_MS
   if (at > now) await delay(at - now, signal)
+}
+
+/** Everything a reverse stop finder lookup returns for a position, rounded to about a metre. */
+async function coordLookup(lat: number, lon: number, signal?: AbortSignal): Promise<Place[]> {
+  await tripSlot(signal)
+  const at = (n: number) => n.toFixed(5)
+  const data = await get<{ locations?: Place[] }>(
+    'tp/stop_finder',
+    { type_sf: 'coord', name_sf: `${at(lon)}:${at(lat)}:EPSG:4326`, TfNSWSF: 'true' },
+    signal,
+  )
+  return data.locations ?? []
+}
+
+/**
+ * The street address at a position, for "Current location": the planner takes its id like any other place, and a
+ * saved trip or history entry then names a real address instead of a position that means nothing later.
+ */
+export async function addressAt(lat: number, lon: number, signal?: AbortSignal): Promise<Place | undefined> {
+  return (await coordLookup(lat, lon, signal)).find(isPlannable)
+}
+
+// Kept for the session per cell of about 100m, failures dropped so the next call retries. The shared lookup takes no
+// signal: one caller giving up must not fail the others waiting on it.
+const nearbyCache = new Map<string, Promise<Place[]>>()
+
+/** The plannable places at and around a position (its address and nearby stops), from one stop finder request. */
+export function nearbyAt(lat: number, lon: number, signal?: AbortSignal): Promise<Place[]> {
+  if (signal?.aborted) return Promise.reject(signal.reason)
+  const key = `${lat.toFixed(3)},${lon.toFixed(3)}`
+  let lookup = nearbyCache.get(key)
+  if (!lookup) {
+    const p = coordLookup(lat, lon).then(flattenNearby)
+    p.catch(() => {
+      if (nearbyCache.get(key) === p) nearbyCache.delete(key)
+    })
+    nearbyCache.set(key, p)
+    lookup = p
+  }
+  if (!signal) return lookup
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    lookup.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
 }
 
 /** Door-to-door time. Walk legs can lack times, so this goes through the same summary the list shows. */
