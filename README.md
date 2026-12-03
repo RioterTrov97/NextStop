@@ -64,7 +64,7 @@ npm run cap:sync      # build, then cap sync
 npm run cap:android   # open in Android Studio, or: cd android && ./gradlew assembleDebug
 ```
 
-Run `cap:sync` after every web change. Release APKs are built by GitHub Actions (see below). The Android manifest asks for internet and location (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`); "Current location" still uses web geolocation. Build outputs and the copied web assets are git-ignored.
+Run `cap:sync` after every web change. Release APKs are built by GitHub Actions (see below). The Android manifest asks for internet and location (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`), and iOS asks with `NSLocationWhenInUseUsageDescription` in `ios/App/App/Info.plist` ("NextStop uses your location to find nearby stops and trips from where you are."). "Current location" uses `@capacitor/geolocation` in native builds and `navigator.geolocation` on the web (`currentPosition` in `src/lib/location.ts`). Run `cap:sync` after adding a native plugin, so the Android and iOS projects register it. Build outputs and the copied web assets are git-ignored.
 
 A Capacitor app bundles `dist/client` (the Cloudflare plugin writes the client build there; no `server.url`) and serves it from `capacitor://localhost` (iOS) or `https://localhost` (Android), so relative `/api/*` calls would miss the Worker.
 
