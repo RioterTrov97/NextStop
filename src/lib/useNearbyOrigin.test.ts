@@ -1,0 +1,102 @@
+import { renderHook, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nearbyAt } from '../api/client'
+import type { Place } from '../api/types'
+import { currentPosition } from './location'
+import { nearestStation } from './stations'
+import { useNearbyOrigin } from './useNearbyOrigin'
+
+vi.mock('./location', () => ({ currentPosition: vi.fn() }))
+vi.mock('./stations', async (original) => ({ ...(await original<typeof import('./stations')>()), nearestStation: vi.fn() }))
+vi.mock('../api/client', () => ({ nearbyAt: vi.fn() }))
+
+const locate = vi.mocked(currentPosition)
+const nearest = vi.mocked(nearestStation)
+const nearby = vi.mocked(nearbyAt)
+
+const AT = { lat: -33.8758, lon: 151.2069 }
+const CENTRAL: Place = { id: '200060', name: 'Central Station', type: 'stop', modes: [1, 2] }
+const HAYMARKET_LR: Place = {
+  id: '2000449',
+  name: 'Haymarket Light Rail, Haymarket',
+  type: 'stop',
+  coord: [-33.8786, 151.2047],
+  productClasses: [4],
+}
+
+beforeEach(() => {
+  locate.mockResolvedValue(AT)
+  nearest.mockReturnValue({ place: CENTRAL, metres: 450 })
+  nearby.mockResolvedValue([HAYMARKET_LR])
+})
+
+afterEach(() => vi.clearAllMocks())
+
+describe('useNearbyOrigin', () => {
+  it('finds the nearest train or metro station with a quick fix, loading until it answers', async () => {
+    const { result } = renderHook(() => useNearbyOrigin([], true))
+    expect(result.current.loading).toBe(true)
+    await waitFor(() => expect(result.current).toEqual({ loading: false, origin: { place: CENTRAL, metres: 450 } }))
+    expect(locate).toHaveBeenCalledWith({ quick: true })
+    expect(nearest).toHaveBeenCalledWith(AT.lat, AT.lon, [1, 2], 5)
+    expect(nearby).not.toHaveBeenCalled()
+  })
+
+  it('looks only for the enabled one of train and metro', async () => {
+    const { result } = renderHook(() => useNearbyOrigin(['metro', 'bus'], true))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(nearest).toHaveBeenCalledWith(AT.lat, AT.lon, [2], 5)
+  })
+
+  it('takes the nearest light-rail stop when train and metro are off but light rail is on', async () => {
+    const { result } = renderHook(() => useNearbyOrigin(['lightrail', 'bus'], true))
+    await waitFor(() => expect(result.current.origin?.place).toEqual(HAYMARKET_LR))
+    expect(result.current.origin!.metres).toBeGreaterThan(300)
+    expect(result.current.origin!.metres).toBeLessThan(450)
+    expect(nearest).not.toHaveBeenCalled()
+  })
+
+  it('leaves a light-rail stop more than 5 km away out', async () => {
+    locate.mockResolvedValue({ lat: -33.6, lon: 151.0 })
+    const { result } = renderHook(() => useNearbyOrigin(['lightrail'], true))
+    await waitFor(() => expect(nearby).toHaveBeenCalled())
+    await waitFor(() => expect(result.current).toEqual({ loading: false }))
+  })
+
+  it('does not look at all when none of train, metro and light rail is enabled', () => {
+    const { result } = renderHook(() => useNearbyOrigin(['bus', 'ferry'], true))
+    expect(result.current).toEqual({ loading: false })
+    expect(locate).not.toHaveBeenCalled()
+  })
+
+  it('does not look when the origin is already set on opening', () => {
+    const { result } = renderHook(() => useNearbyOrigin([], false))
+    expect(result.current).toEqual({ loading: false })
+    expect(locate).not.toHaveBeenCalled()
+  })
+
+  it.each(['denied', 'timeout', 'unsupported', 'unavailable'])('gives nothing, silently, when locating fails (%s)', async (error) => {
+    locate.mockRejectedValue(error)
+    const { result } = renderHook(() => useNearbyOrigin([], true))
+    await waitFor(() => expect(result.current).toEqual({ loading: false }))
+  })
+
+  it('gives nothing when no station is within 5 km', async () => {
+    nearest.mockReturnValue(undefined)
+    const { result } = renderHook(() => useNearbyOrigin([], true))
+    await waitFor(() => expect(result.current).toEqual({ loading: false }))
+  })
+
+  it('drops a late answer once the user has set the origin, and never fills again', async () => {
+    let answer!: (p: typeof AT) => void
+    locate.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const { result, rerender } = renderHook(({ enabled }) => useNearbyOrigin([], enabled), { initialProps: { enabled: true } })
+    rerender({ enabled: false })
+    expect(result.current).toEqual({ loading: false })
+    answer(AT)
+    await waitFor(() => expect(nearest).toHaveBeenCalled())
+    rerender({ enabled: true })
+    expect(result.current).toEqual({ loading: false })
+    expect(locate).toHaveBeenCalledTimes(1)
+  })
+})

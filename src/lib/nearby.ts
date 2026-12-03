@@ -17,7 +17,7 @@ export function flattenNearby(locations: Place[]): Place[] {
     })
 }
 
-const metresFrom = (at: { lat: number; lon: number }, p: Place) =>
+export const metresFrom = (at: { lat: number; lon: number }, p: Place) =>
   p.coord ? haversineKm(at.lat, at.lon, p.coord[0], p.coord[1]) * 1000 : (p.distance ?? Infinity)
 
 /**

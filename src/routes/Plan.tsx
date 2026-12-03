@@ -7,11 +7,15 @@ import { PageHeader } from '../components/PageHeader'
 import { ModePicker } from '../components/ModePicker'
 import { tripPath } from '../lib/paths'
 import { StopSearch } from '../components/StopSearch'
+import { useNearbyOrigin } from '../lib/useNearbyOrigin'
 import { history, type HistoryEntry } from '../store/history'
 import { useSettings } from '../store/settings'
 import { PageBody } from '../components/PageBody'
 
 type When = 'now' | 'dep' | 'arr'
+
+const awayHint = (metres: number) =>
+  metres < 1000 ? `${Math.max(10, Math.round(metres / 10) * 10)} m away` : `${(metres / 1000).toFixed(1)} km away`
 
 const toLocalInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 
@@ -25,13 +29,21 @@ let draft: { modes?: string[]; when: When; at: string } = {
 
 export default function Plan() {
   const navigate = useNavigate()
-  const [from, setFrom] = useState<Place>()
+  const [chosenFrom, setChosenFrom] = useState<Place>()
+  // Until the user sets From (picks, types, clears, swaps or uses a recent search), it shows the nearest station.
+  const [fromTouched, setFromTouched] = useState(false)
   const [to, setTo] = useState<Place>()
   const { preferredModes } = useSettings()
   const [picked, setModes] = useState<string[] | undefined>(draft.modes)
   const modes = picked ?? preferredModes
   const [when, setWhen] = useState<When>(draft.when)
   const [at, setAt] = useState(draft.at)
+  const nearby = useNearbyOrigin(modes, !fromTouched)
+  const from = fromTouched ? chosenFrom : nearby.origin?.place
+  const setFrom = (p: Place | undefined) => {
+    setFromTouched(true)
+    setChosenFrom(p)
+  }
   // Snapshot on mount, so saving this search doesn't visibly reshuffle the list while navigating away.
   const [searches] = useState(() => history.searches())
   const [showAll, setShowAll] = useState(false)
@@ -69,7 +81,15 @@ export default function Plan() {
       <PageBody gap={4}>
         <Flex gap={2} align="center">
           <Stack flex={1} gap={2}>
-            <StopSearch label="From" value={from} onChange={setFrom} />
+            <Box onChange={() => setFromTouched(true)}>
+              <StopSearch
+                label="From"
+                value={from}
+                onChange={setFrom}
+                loading={nearby.loading}
+                hint={!fromTouched && nearby.origin ? awayHint(nearby.origin.metres) : undefined}
+              />
+            </Box>
             <StopSearch label="To" value={to} onChange={setTo} />
           </Stack>
           <IconButton aria-label="Swap origin and destination" variant="subtle" onClick={swap}>
