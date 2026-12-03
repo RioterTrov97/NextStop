@@ -1,5 +1,5 @@
 // Rebuilds the bundled rail data from the TfNSW GTFS timetables:
-// - src/data/stations.json: every train and metro station, so station search can answer before the stop finder does.
+// - src/data/stations.json: every train and metro station with its coordinates, so station search can answer before the stop finder does.
 // - src/data/network.json: every stopping pattern with its running times and how often it runs at each time of day,
 //   so trip search can work out where changing trains could pay off without spending API calls (see src/lib/network.ts).
 // Usage: node scripts/generate-stations.ts   (reads TFNSW_API_KEY from the environment or .dev.vars; needs `unzip` on PATH)
@@ -69,7 +69,8 @@ const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 
 /** Which day type a date counts as: weekday, saturday or sunday. */
 const dayType = (d: Date) => (d.getUTCDay() === 6 ? 'saturday' : d.getUTCDay() === 0 ? 'sunday' : 'weekday')
 
-const stations = new Map<string, { name: string; modes: Set<number> }>()
+const round5 = (v: number) => Math.round(v * 1e5) / 1e5
+const stations = new Map<string, { name: string; modes: Set<number>; lat: number; lon: number }>()
 interface Pattern {
   mode: number
   stops: string[]
@@ -94,7 +95,10 @@ try {
       // location_type 1 is a station; its platforms point at it through parent_station. Rail replacement bus stops
       // ("Buxton Bus") are stations in the train feed too, but nobody searches for them as one.
       if (r.location_type === '1' && / Station$/.test(r.stop_name)) {
-        const s = stations.get(r.stop_id) ?? { name: r.stop_name, modes: new Set<number>() }
+        const lat = Number(r.stop_lat)
+        const lon = Number(r.stop_lon)
+        if (!r.stop_lat || !r.stop_lon || !Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error(`${r.stop_name}: no coordinates`)
+        const s = stations.get(r.stop_id) ?? { name: r.stop_name, modes: new Set<number>(), lat: round5(lat), lon: round5(lon) }
         s.modes.add(feed.mode)
         stations.set(r.stop_id, s)
       }
@@ -221,8 +225,10 @@ try {
   rmSync(dir, { recursive: true, force: true })
 }
 
-// Compact tuples keep the bundle small: [stop id, name, modes].
-const list = [...stations.entries()].map(([id, s]) => [id, s.name, [...s.modes].sort()] as const).sort((a, b) => a[1].localeCompare(b[1]))
+// Compact tuples keep the bundle small: [stop id, name, modes, lat, lon].
+const list = [...stations.entries()]
+  .map(([id, s]) => [id, s.name, [...s.modes].sort(), s.lat, s.lon] as const)
+  .sort((a, b) => a[1].localeCompare(b[1]))
 writeFileSync('src/data/stations.json', JSON.stringify(list) + '\n')
 
 // Patterns as [mode, stop indexes, minutes from the first stop (halves), trips per hour in each band (tenths)], with
