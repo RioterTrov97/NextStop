@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import type { Place } from '../api/types'
 import { PageHeader } from '../components/PageHeader'
 import { ModePicker } from '../components/ModePicker'
+import { NearbyChips } from '../components/NearbyChips'
 import { tripPath } from '../lib/paths'
 import { StopSearch } from '../components/StopSearch'
 import { useNearbyOrigin } from '../lib/useNearbyOrigin'
@@ -90,6 +91,7 @@ export default function Plan() {
                 hint={!fromTouched && nearby.origin ? awayHint(nearby.origin.metres) : undefined}
               />
             </Box>
+            <NearbyChips around={nearby.around} modes={modes} value={from} onSelect={setFrom} />
             <StopSearch label="To" value={to} onChange={setTo} />
           </Stack>
           <IconButton aria-label="Swap origin and destination" variant="subtle" onClick={swap}>
