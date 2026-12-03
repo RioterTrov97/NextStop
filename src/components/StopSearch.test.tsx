@@ -44,4 +44,35 @@ describe('StopSearch', () => {
     fireEvent.change(input, { target: { value: 'chats' } })
     expect(screen.getByText('Searching all stops…')).toBeTruthy()
   })
+
+  it('shows a loader in the empty field while prefilling, without blocking typing', () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise(() => {})),
+    )
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChakraProvider value={system}>
+          <StopSearch label="From" loading onChange={() => {}} />
+        </ChakraProvider>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByRole('status')).toBeTruthy()
+    const input = screen.getByLabelText('From') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'chats' } })
+    expect(input.value).toBe('chats')
+    expect(screen.getByText('Chatswood Station')).toBeTruthy()
+  })
+
+  it('shows the hint under a chosen place', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChakraProvider value={system}>
+          <StopSearch label="From" value={{ id: '200060', name: 'Central Station' }} hint="450 m away" onChange={() => {}} />
+        </ChakraProvider>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText('Central Station')).toBeTruthy()
+    expect(screen.getByText('450 m away')).toBeTruthy()
+  })
 })

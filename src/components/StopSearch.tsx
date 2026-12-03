@@ -24,6 +24,10 @@ interface Props {
   stopsOnly?: boolean
   /** Leave out Home and Work, e.g. while setting one of them. */
   hideSaved?: boolean
+  /** A short note under the chosen place, e.g. how far away it is. */
+  hint?: string
+  /** Shows a small loader in the empty field, e.g. while finding a place to prefill; typing still works. */
+  loading?: boolean
 }
 
 /** Matches answered on the device before the stop finder replies. */
@@ -64,7 +68,7 @@ const GROUPS: { key: string; label: string; kinds: PlaceKind[] }[] = [
   { key: 'places', label: 'Addresses and places', kinds: ['address', 'place'] },
 ]
 
-export function StopSearch({ label, value, onChange, stopsOnly = false, hideSaved = stopsOnly }: Props) {
+export function StopSearch({ label, value, onChange, stopsOnly = false, hideSaved = stopsOnly, hint, loading = false }: Props) {
   const [text, setText] = useState('')
   const [open, setOpen] = useState(false)
   const [locating, setLocating] = useState(false)
@@ -144,6 +148,11 @@ export function StopSearch({ label, value, onChange, stopsOnly = false, hideSave
           <Text fontWeight="semibold" truncate>
             {isSavedPlaceId(value.id) && saved[value.id] ? `${value.name} · ${saved[value.id]!.name.split(',')[0]}` : value.name}
           </Text>
+          {hint && (
+            <Text fontSize="xs" color="fg.muted">
+              {hint}
+            </Text>
+          )}
         </Box>
       </Flex>
     )
@@ -198,6 +207,11 @@ export function StopSearch({ label, value, onChange, stopsOnly = false, hideSave
         onFocus={() => setOpen(true)}
         onBlur={() => !locating && setOpen(false)}
       />
+      {loading && !text && (
+        <Flex position="absolute" top={0} right={4} h={11} align="center" pointerEvents="none" color="fg.muted" role="status">
+          <Spinner size="xs" aria-label="Finding where you are" />
+        </Flex>
+      )}
       {open && !text.trim() && (
         <Box
           position="absolute"
