@@ -61,7 +61,7 @@ const EARTH_RADIUS_KM = 6371
 // Sydney with Newcastle, Wollongong and the Blue Mountains. The train feed also holds interstate stations (Melbourne's Southern Cross).
 const SERVICE_AREA = { minLat: -34.7, maxLat: -32.7, minLon: 150.2, maxLon: 151.9 }
 
-function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const rad = Math.PI / 180
   const a =
     Math.sin(((lat2 - lat1) * rad) / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(((lon2 - lon1) * rad) / 2) ** 2
