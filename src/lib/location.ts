@@ -83,6 +83,35 @@ export async function permissionState(): Promise<LocationPermission> {
   }
 }
 
+const ASKED_KEY = 'nextstop.locationAsked.v1'
+
+/**
+ * Shows the OS location prompt the first time it is called on this install, and whether location can be used now.
+ * After that it never asks again, so a denial or dismissal is final until the user changes it in the OS or taps
+ * "Current location". Waits for the user to decide; no lookup timeout runs while the prompt is open.
+ */
+export async function ensureLocationPermission(): Promise<boolean> {
+  const state = await permissionState()
+  if (state === 'granted') return true
+  if (state === 'denied' || localStorage.getItem(ASKED_KEY)) return false
+  localStorage.setItem(ASKED_KEY, '1')
+  if (Capacitor.isNativePlatform()) {
+    const { location, coarseLocation } = await Geolocation.requestPermissions({ permissions: ['location'] }).catch(
+      () => ({ location: 'denied', coarseLocation: 'denied' }),
+    )
+    return location === 'granted' || coarseLocation === 'granted'
+  }
+  if (!('geolocation' in navigator)) return false
+  // Browsers start the timeout only once permission is given, so only a refusal means no.
+  return new Promise<boolean>((resolve) =>
+    navigator.geolocation.getCurrentPosition(
+      () => resolve(true),
+      (e) => resolve(e.code !== e.PERMISSION_DENIED),
+      { enableHighAccuracy: false, timeout: 5_000, maximumAge: 120_000 },
+    ),
+  )
+}
+
 /**
  * Where the user is, as the nearest street address. Asks for location permission only when called, which is only
  * on tapping "Current location". The position goes to Transport for NSW once, to look up the address, and is never
