@@ -1,10 +1,10 @@
 import { Capacitor } from '@capacitor/core'
 import { Geolocation } from '@capacitor/geolocation'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { currentPlace, currentPosition, LOCATION_ERRORS, permissionState } from './location'
+import { currentPlace, currentPosition, ensureLocationPermission, LOCATION_ERRORS, permissionState } from './location'
 
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: vi.fn(() => false) } }))
-vi.mock('@capacitor/geolocation', () => ({ Geolocation: { getCurrentPosition: vi.fn(), checkPermissions: vi.fn() } }))
+vi.mock('@capacitor/geolocation', () => ({ Geolocation: { getCurrentPosition: vi.fn(), checkPermissions: vi.fn(), requestPermissions: vi.fn() } }))
 
 const isNative = vi.mocked(Capacitor.isNativePlatform)
 const plugin = vi.mocked(Geolocation)
@@ -29,6 +29,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  localStorage.clear()
   delete (navigator as { geolocation?: unknown }).geolocation
   delete (navigator as { permissions?: unknown }).permissions
   vi.unstubAllGlobals()
@@ -177,4 +178,53 @@ describe('currentPlace', () => {
 
 it('shows a timeout like any other failure to find the position', () => {
   expect(LOCATION_ERRORS.timeout).toBe(LOCATION_ERRORS.unavailable)
+})
+
+describe('ensureLocationPermission', () => {
+  const stubState = (state: string) =>
+    Object.defineProperty(navigator, 'permissions', { value: { query: () => Promise.resolve({ state }) }, configurable: true })
+
+  it('is true without asking when already granted', async () => {
+    stubState('granted')
+    const get = webSucceeds()
+    await expect(ensureLocationPermission()).resolves.toBe(true)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('is false without asking when denied', async () => {
+    stubState('denied')
+    const get = webSucceeds()
+    await expect(ensureLocationPermission()).resolves.toBe(false)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('asks the first time and is true when the user allows', async () => {
+    stubState('prompt')
+    const get = webSucceeds()
+    await expect(ensureLocationPermission()).resolves.toBe(true)
+    expect(get).toHaveBeenCalledTimes(1)
+  })
+
+  it('is still true when allowed but the fix times out', async () => {
+    stubState('prompt')
+    webFails(3)
+    await expect(ensureLocationPermission()).resolves.toBe(true)
+  })
+
+  it('is false when the user refuses, and never asks again', async () => {
+    stubState('prompt')
+    webFails(1)
+    await expect(ensureLocationPermission()).resolves.toBe(false)
+    const get = webSucceeds()
+    await expect(ensureLocationPermission()).resolves.toBe(false)
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('asks the plugin in the native app', async () => {
+    isNative.mockReturnValue(true)
+    plugin.checkPermissions.mockResolvedValue({ location: 'prompt', coarseLocation: 'prompt' })
+    plugin.requestPermissions.mockResolvedValue({ location: 'granted', coarseLocation: 'granted' })
+    await expect(ensureLocationPermission()).resolves.toBe(true)
+    expect(plugin.requestPermissions).toHaveBeenCalledTimes(1)
+  })
 })

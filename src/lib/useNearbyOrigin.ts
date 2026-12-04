@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { nearbyAt } from '../api/client'
 import type { Place } from '../api/types'
 import { MODES } from './lines'
-import { currentPosition, type Position } from './location'
+import { currentPosition, ensureLocationPermission, type Position } from './location'
 import { metresFrom, nearestNearby } from './nearby'
 import { nearestStation } from './stations'
 
@@ -36,9 +36,10 @@ function lookupFor(modes: string[]): Lookup | undefined {
 
 /**
  * The nearest station to the device, for prefilling an empty origin, and what is around it for quick selects.
- * Looks once, on mount, if `enabled`; once `enabled` turns false (the user picked or typed an origin) it gives no
- * origin again, even for a lookup still running, but keeps `around`. Failures (no permission, no fix, nothing within
- * 5 km) give nothing, silently.
+ * Looks once, on mount, if `enabled`, after asking for location permission (the first time only; loading stays on
+ * while the user decides) and retrying a failed quick fix once with a precise one. Once `enabled` turns false (the
+ * user picked or typed an origin) it gives no origin again, even for a lookup still running, but keeps `around`.
+ * Failures (no permission, no fix, nothing within 5 km) give nothing, silently.
  */
 export function useNearbyOrigin(modes: string[], enabled: boolean): State {
   const [look] = useState(enabled)
@@ -50,7 +51,11 @@ export function useNearbyOrigin(modes: string[], enabled: boolean): State {
   useEffect(() => {
     if (!look) return
     let live = true
-    currentPosition({ quick: true }).then(
+    const locate = async () => {
+      if (!(await ensureLocationPermission())) throw 'denied'
+      return currentPosition({ quick: true }).catch(() => currentPosition())
+    }
+    locate().then(
       (at) => {
         const places = nearbyAt(at.lat, at.lon)
         const origin = lookup ? lookup(at, places).catch(() => undefined) : Promise.resolve(undefined)
